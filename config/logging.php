@@ -129,4 +129,9 @@ return [
 
     ],
 
+    'daily_report' => [
+        'enabled' => (bool) env('DAILY_LOG_MAIL_ENABLED', true),
+        'time' => env('DAILY_LOG_MAIL_TIME', '23:59'),
+    ],
+
 ];

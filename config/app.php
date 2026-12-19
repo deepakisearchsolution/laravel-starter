@@ -65,7 +65,7 @@ return [
     |
     */
 
-    'timezone' => 'UTC',
+    'timezone' => env('APP_TIMEZONE', 'Asia/Kolkata'),
 
     /*
     |--------------------------------------------------------------------------
@@ -98,6 +98,16 @@ return [
     'cipher' => 'AES-256-CBC',
 
     'key' => env('APP_KEY'),
+
+    'api_key' => env('API_KEY'),
+
+    'api_key_required' => env('API_KEY_REQUIRED', true),
+
+    'api_key_allow_query' => env('API_KEY_ALLOW_QUERY', true),
+
+    'api_rate_limit' => (int) env('API_RATE_LIMIT', 60),
+
+    'auth_rate_limit' => (int) env('AUTH_RATE_LIMIT', 5),
 
     'previous_keys' => [
         ...array_filter(
