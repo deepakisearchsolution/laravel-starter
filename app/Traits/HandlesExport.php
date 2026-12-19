@@ -7,6 +7,7 @@ use App\Support\DateHelper;
 use BackedEnum;
 use Barryvdh\DomPDF\Facade\Pdf;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
@@ -44,6 +45,58 @@ trait HandlesExport
         }
 
         return $this->streamSpreadsheet($headers, $rows, $resolvedFormat, $filename);
+    }
+
+    /**
+     * Save an export file to a local temp path (used by queued background jobs).
+     *
+     * @param  Builder<Model>  $query
+     * @param  class-string<Model>|null  $modelClass
+     * @param  array<string, string>|null  $columns
+     */
+    protected function writeChunkedExportToPath(
+        Builder $query,
+        string $tempPath,
+        string|ExportFormat $format = ExportFormat::XLSX,
+        ?string $modelClass = null,
+        ?array $columns = null,
+        ?string $title = null,
+    ): void {
+        $resolvedFormat = $format instanceof ExportFormat
+            ? $format
+            : ExportFormat::from($format);
+
+        $resolvedColumns = $this->resolveExportColumns(collect(), $modelClass, $columns);
+        $headers = array_values($resolvedColumns);
+        $keys = array_keys($resolvedColumns);
+
+        $rows = [];
+        $query->chunkById(500, function ($chunk) use (&$rows, $keys): void {
+            foreach ($this->buildExportRows($chunk, $keys) as $row) {
+                $rows[] = $row;
+            }
+        });
+
+        if ($resolvedFormat === ExportFormat::PDF) {
+            $pdf = Pdf::loadView('exports.table', [
+                'title' => $title ?? 'Export Report',
+                'headers' => $headers,
+                'rows' => $rows,
+                'generatedAt' => DateHelper::formatForDisplay(now()),
+            ])->setPaper('a4', 'landscape');
+
+            file_put_contents($tempPath, $pdf->output());
+
+            return;
+        }
+
+        $spreadsheet = $this->buildSpreadsheet($headers, $rows, $resolvedFormat);
+        $writer = match ($resolvedFormat) {
+            ExportFormat::XLSX => new Xlsx($spreadsheet),
+            ExportFormat::XLS => new Xls($spreadsheet),
+            ExportFormat::CSV => new Csv($spreadsheet),
+        };
+        $writer->save($tempPath);
     }
 
     private function resolveExportColumns(Collection $records, ?string $modelClass, ?array $columns): array
@@ -110,6 +163,28 @@ trait HandlesExport
 
     private function streamSpreadsheet(array $headers, array $rows, ExportFormat $format, string $filename): Response
     {
+        $spreadsheet = $this->buildSpreadsheet($headers, $rows, $format);
+
+        $writer = match ($format) {
+            ExportFormat::XLSX => new Xlsx($spreadsheet),
+            ExportFormat::XLS => new Xls($spreadsheet),
+            ExportFormat::CSV => new Csv($spreadsheet),
+        };
+
+        return response()->streamDownload(function () use ($writer): void {
+            $writer->save('php://output');
+        }, $filename, [
+            'Content-Type' => $format->contentType(),
+            'Cache-Control' => 'max-age=0',
+        ]);
+    }
+
+    /**
+     * @param  list<string>  $headers
+     * @param  list<list<string>>  $rows
+     */
+    private function buildSpreadsheet(array $headers, array $rows, ExportFormat $format): Spreadsheet
+    {
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
 
@@ -161,17 +236,6 @@ trait HandlesExport
             }
         }
 
-        $writer = match ($format) {
-            ExportFormat::XLSX => new Xlsx($spreadsheet),
-            ExportFormat::XLS => new Xls($spreadsheet),
-            ExportFormat::CSV => new Csv($spreadsheet),
-        };
-
-        return response()->streamDownload(function () use ($writer): void {
-            $writer->save('php://output');
-        }, $filename, [
-            'Content-Type' => $format->contentType(),
-            'Cache-Control' => 'max-age=0',
-        ]);
+        return $spreadsheet;
     }
 }

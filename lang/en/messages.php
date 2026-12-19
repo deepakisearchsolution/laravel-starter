@@ -8,6 +8,7 @@ return [
         'api_running' => 'The API service is operational.',
         'not_found' => 'The requested record could not be found.',
         'validation_failed' => 'The submitted data is invalid. Please review the highlighted fields and try again.',
+        'export_queued' => 'Export has been queued. You will receive the download link shortly.',
         'health_ok' => 'All systems are operating normally.',
         'health_degraded' => 'One or more system components are experiencing issues.',
         'too_many_requests' => 'Too many requests have been made. Please wait a moment before trying again.',

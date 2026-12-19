@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ExportFormat;
+use App\Jobs\ExportRecordsJob;
 use App\Traits\HandlesExport;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -10,7 +11,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 abstract class BaseService
@@ -249,6 +253,19 @@ abstract class BaseService
         $filters = $this->resolveInput($request);
         $format = (string) ($filters['format'] ?? ExportFormat::XLSX->value);
         unset($filters['limit'], $filters['page'], $filters['last_id']);
+
+        if (! empty($filters['async'])) {
+            unset($filters['async']);
+            ExportRecordsJob::dispatch(
+                serviceClass: static::class,
+                filters: $filters,
+                title: $title,
+                notifyEmail: Auth::user()?->email
+            );
+
+            return apiSuccessResponse(['queued' => true], __('messages.common.export_queued'), 202);
+        }
+
         $records = $this->list($filters, $relations);
         $modelClass = $this->model::class;
         $prefix = method_exists($modelClass, 'tableName')
@@ -262,6 +279,59 @@ abstract class BaseService
             modelClass: $modelClass,
             title: $title
         );
+    }
+
+    /**
+     * Generate a single export file via chunkById(500) and store it on the active media disk.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{path: string, url: ?string}
+     */
+    public function generateExportFile(array $filters = [], ?string $title = null, array $relations = []): array
+    {
+        $format = (string) ($filters['format'] ?? ExportFormat::XLSX->value);
+        $modelClass = $this->model::class;
+        $prefix = method_exists($modelClass, 'tableName')
+            ? $modelClass::tableName()
+            : $this->model->getTable();
+
+        $query = $this->query($relations);
+        $this->applyFilters($query, $filters);
+
+        $tempPath = storage_path('app/export_'.Str::uuid()->toString().'.'.$format);
+
+        try {
+            $this->writeChunkedExportToPath(
+                query: $query,
+                tempPath: $tempPath,
+                format: $format,
+                modelClass: $modelClass,
+                title: $title
+            );
+
+            $disk = (string) config('filesystems.media_disk', 'public');
+            $destination = sprintf('exports/%s_%s.%s', $prefix, now()->format('Ymd_His'), $format);
+
+            $stream = fopen($tempPath, 'rb');
+            if ($stream !== false) {
+                try {
+                    Storage::disk($disk)->put($destination, $stream);
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+            }
+
+            return [
+                'path' => $destination,
+                'url' => getMediaUrl($destination),
+            ];
+        } finally {
+            if (is_file($tempPath)) {
+                @unlink($tempPath);
+            }
+        }
     }
 
     /**

@@ -15,6 +15,7 @@ class UserExportRequest extends BaseRequest
     {
         return array_merge(ValidationRules::tableQuery(), [
             'format' => ValidationRules::exportFormat(),
+            'async' => ['sometimes', 'boolean'],
             'type' => ValidationRules::enumFilter(UserType::class),
             'role' => ['nullable', ...ValidationRules::roleItem()],
         ]);
